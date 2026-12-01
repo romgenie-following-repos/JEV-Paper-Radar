@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from paper_radar.config import ConfigError, lint, parse_config
-from paper_radar.ids import normalize_paper_id
 from paper_radar.jev import MockBackend
 from paper_radar.models import JevResult, Paper
 from paper_radar.pipeline import run_screening
@@ -83,12 +82,6 @@ def test_parse_pubmed_keeps_errata_when_asked():
 def test_parse_pubmed_rejects_garbage():
     with pytest.raises(ValueError, match="unparseable XML"):
         parse_pubmed("<PubmedArticleSet>truncated")
-
-
-def test_pubmed_ids_normalize():
-    assert normalize_paper_id("42777254") == "pubmed:42777254"
-    assert normalize_paper_id("https://pubmed.ncbi.nlm.nih.gov/42777254/") == "pubmed:42777254"
-    assert normalize_paper_id("2609.01234") == "arxiv:2609.01234"  # still unambiguous
 
 
 def test_pubmed_source_needs_a_query():

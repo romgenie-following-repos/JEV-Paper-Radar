@@ -7,13 +7,15 @@ from paper_radar.store import Store
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_normalize_id():
+def test_normalize_paper_ids():
     assert _normalize_id("2609.01234") == "arxiv:2609.01234"
     assert _normalize_id("2609.01234v2") == "arxiv:2609.01234"
     assert _normalize_id("https://arxiv.org/abs/2609.01234v1") == "arxiv:2609.01234"
     assert _normalize_id("https://arxiv.org/pdf/2609.01234.pdf") == "arxiv:2609.01234"
     assert _normalize_id("arxiv:2609.01234") == "arxiv:2609.01234"
     assert _normalize_id("biorxiv:10.1101/2026.09.20.123") == "biorxiv:10.1101/2026.09.20.123"
+    assert _normalize_id("42777254") == "pubmed:42777254"
+    assert _normalize_id("https://pubmed.ncbi.nlm.nih.gov/42777254/") == "pubmed:42777254"
 
 
 def test_demo_label_calibrate(tmp_path, capsys):
