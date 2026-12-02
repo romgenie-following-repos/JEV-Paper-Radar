@@ -43,8 +43,12 @@ class Store:
 
     def write_decisions(self, day: str, decisions: Iterable[Decision]) -> None:
         self.decisions_dir.mkdir(parents=True, exist_ok=True)
-        shown = [d for d in decisions if d.band in SHOWN_BANDS]
-        rest = [d for d in decisions if d.band not in SHOWN_BANDS]
+        shown, rest = [], []
+        for decision in decisions:
+            if decision.band in SHOWN_BANDS:
+                shown.append(decision)
+            else:
+                rest.append(decision)
         if shown:
             with self._full(day).open("a", encoding="utf-8") as handle:
                 for d in shown:
