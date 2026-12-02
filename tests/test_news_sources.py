@@ -301,44 +301,43 @@ def test_rejudge_judges_todays_items_again(tmp_path):
     assert len(Store(config.data_path).load_decisions("2026-10-02")) == 44
 
 
-def test_reddit_rss_parses_with_the_plain_rss_source():
-    """The fallback for a closed API. Reddit's RSS is Atom whose <link> has no rel, and
-    whose content is HTML boilerplate around the post; both have to survive."""
+def test_reddit_rss_splits_external_links_and_keeps_self_and_media_threads():
+    from html import escape
+
     from paper_radar.sources.rss import parse_feed
 
-    atom = (
-        '<feed xmlns="http://www.w3.org/2005/Atom"><title>top scoring links : singularity+accelerate</title>'
-        "<entry><author><name>/u/someone</name></author>"
-        '<category term="singularity" label="r/singularity"/>'
-        '<content type="html">&lt;div&gt;&lt;p&gt;The lab published the eval suite.&lt;/p&gt;&lt;/div&gt;'
-        '&amp;#32; submitted by &lt;a href="https://www.reddit.com/user/someone"&gt; /u/someone &lt;/a&gt;'
-        '&lt;span&gt;&lt;a href="https://openai.com/index/x/"&gt;[link]&lt;/a&gt;&lt;/span&gt;</content>'
-        "<id>t3_1aaaaa</id>"
-        '<link href="https://www.reddit.com/r/singularity/comments/1aaaaa/openai_publishes/"/>'
-        "<updated>2026-10-02T09:00:00+00:00</updated>"
-        "<title>OpenAI publishes the full eval suite behind its latest model card</title></entry></feed>"
-    )
-    [paper] = parse_feed(atom, name="reddit-ai")
-    assert paper.title == "OpenAI publishes the full eval suite behind its latest model card"
-    # url is the thing the post links to; the thread is the discussion
-    assert paper.url == "https://openai.com/index/x/"
-    assert paper.discussion == "https://www.reddit.com/r/singularity/comments/1aaaaa/openai_publishes/"
-    assert "The lab published the eval suite." in paper.abstract
-    assert "<" not in paper.abstract
+    external = "https://news.example/report?edition=1&view=full"
+    cases = ("external", "self", "video", "image", "gallery")
+    threads = {name: f"https://www.reddit.com/r/example/comments/{name}/discussion/" for name in cases}
+    destinations = {
+        "external": external,
+        "self": threads["self"].rstrip("/"),
+        "video": "https://v.redd.it/example",
+        "image": "https://i.redd.it/example.jpeg",
+        "gallery": "https://www.reddit.com/gallery/example",
+    }
+    entries = []
+    for name, destination in destinations.items():
+        summary = (
+            '<p>Details from the post.</p><a href="https://www.reddit.com/user/example">example</a>'
+            f'<a href="{escape(destination)}">[link]</a>'
+        )
+        entries.append(
+            f'<entry><id>fixture-{name}</id><title>Post {name}</title><link href="{threads[name]}"/>'
+            f'<content type="html">{escape(summary, quote=False)}</content></entry>'
+        )
+    atom = '<feed xmlns="http://www.w3.org/2005/Atom">' + "".join(entries) + "</feed>"
 
+    papers = parse_feed(atom, name="reddit-ai")
 
-def test_a_reddit_self_post_keeps_its_thread_as_the_url():
-    from paper_radar.sources.rss import parse_feed
-
-    thread = "https://www.reddit.com/r/singularity/comments/1bbbbb/discussion/"
-    atom = (
-        '<feed xmlns="http://www.w3.org/2005/Atom"><title>top : singularity</title><entry>'
-        f'<content type="html">&lt;p&gt;Thoughts?&lt;/p&gt; &lt;a href="{thread}"&gt;[link]&lt;/a&gt;</content>'
-        f'<id>t3_1bbbbb</id><link href="{thread}"/><title>What do you all think about this week</title>'
-        "</entry></feed>"
-    )
-    [paper] = parse_feed(atom, name="reddit-ai")
-    assert paper.url == thread and paper.discussion == ""
+    assert [(paper.title, paper.url, paper.discussion) for paper in papers] == [
+        ("Post external", external, threads["external"]),
+        ("Post self", threads["self"], ""),
+        ("Post video", threads["video"], ""),
+        ("Post image", threads["image"], ""),
+        ("Post gallery", threads["gallery"], ""),
+    ]
+    assert papers[0].abstract == "Details from the post. example [link]"
 
 
 def test_the_failure_banner_follows_the_latest_run_not_every_run_that_day():
@@ -389,21 +388,3 @@ def test_a_rate_limit_waits_as_long_as_the_server_asks(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", fake)
     assert http.http_get("https://example.org/feed") == "<rss/>"
     assert slept == [7.0, 30], "honour Retry-After; otherwise wait out a rate window, not 1-2 s"
-
-
-@pytest.mark.parametrize(
-    "media",
-    ["https://v.redd.it/askdnkzrowsh1", "https://i.redd.it/gle8lqy6rxsh1.jpeg", "https://www.reddit.com/gallery/1wv2u73"],
-)
-def test_reddit_media_posts_keep_the_thread_as_the_link(media):
-    """A bare video or image is worse than the thread around it."""
-    from paper_radar.sources.rss import parse_feed
-
-    thread = "https://www.reddit.com/r/StableDiffusion/comments/1wv2u73/update/"
-    atom = (
-        '<feed xmlns="http://www.w3.org/2005/Atom"><title>top</title><entry>'
-        f'<content type="html">&lt;a href="{media}"&gt;[link]&lt;/a&gt;</content>'
-        f'<id>t3_1</id><link href="{thread}"/><title>A demo of something someone made</title></entry></feed>'
-    )
-    [paper] = parse_feed(atom, name="reddit-releases")
-    assert paper.url == thread and paper.discussion == ""
