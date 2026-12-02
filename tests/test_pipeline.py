@@ -1,6 +1,7 @@
 import gzip
 import json
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -8,8 +9,10 @@ import pytest
 
 from paper_radar.calibrate import calibrate, format_report
 from paper_radar.jev import JevError, MockBackend
+from paper_radar.models import Paper
 from paper_radar.notify import send_all
 from paper_radar.pipeline import rebuild_site, run
+from paper_radar.scoring import Decision
 from paper_radar.store import Store
 from paper_radar.summarize import summarize_top
 
@@ -21,7 +24,7 @@ def quiet(_):
     pass
 
 
-def test_end_to_end_mock(config):
+def test_end_to_end_mock_and_same_day_replay(config):
     result = run(config, MockBackend(), today=DAY, notify=False, log=quiet)
     counts = result.counts()
     assert result.judged == 44 and result.failed == 0
@@ -41,15 +44,32 @@ def test_end_to_end_mock(config):
     rest = [json.loads(line) for line in gzip.open(data / "2026-09-22.rest.jsonl.gz", "rt")]
     assert {r["band"] for r in shown} <= {"must_read", "maybe"}
     assert all("abstract" not in r["paper"] for r in rest)
-    run_log = Store(config.data_path).load_runs()
+    store = Store(config.data_path)
+    run_log = store.load_runs()
     assert run_log[-1]["judged"] == 44 and run_log[-1]["backend"] == "mock"
 
-
-def test_second_run_same_day_skips_seen(config):
-    run(config, MockBackend(), today=DAY, notify=False, log=quiet)
     again = run(config, MockBackend(), today=DAY, notify=False, log=quiet)
     assert again.judged == 0
-    assert len(Store(config.data_path).load_decisions("2026-09-22")) == 44
+    persisted = store.load_decisions(DAY.isoformat())
+    assert len(persisted) == 44
+    assert {d.paper.id for d in persisted} == {d.paper.id for d in result.decisions}
+
+
+def test_store_persists_full_and_compact_decisions_from_an_iterator(tmp_path):
+    store = Store(tmp_path)
+    paper = Paper(id="fixture:shortlist", source="arxiv", title="Fixture paper",
+                  abstract="Fixture abstract", url="https://example.invalid/paper")
+    shortlist = Decision(paper=paper, relevance=0.9, band="must_read", interests={}, exclusions={})
+    excluded = Decision(paper=replace(paper, id="fixture:excluded"), relevance=0.1,
+                        band="excluded", interests={}, exclusions={})
+    day = DAY.isoformat()
+    store.write_decisions(day, iter((shortlist, excluded)))
+    persisted = {d.paper.id: (d.band, d.paper.abstract) for d in store.load_decisions(day)}
+    assert persisted == {
+        "fixture:shortlist": ("must_read", "Fixture abstract"),
+        "fixture:excluded": ("excluded", ""),
+    }
+    assert store.seen_ids(DAY, 1) == set(persisted)
 
 
 def test_dry_run_calls_nothing(config):
@@ -173,9 +193,7 @@ def test_quiet_day_still_builds_site(tmp_path):
 
 
 def test_untrusted_links_are_neutralized(config):
-    from paper_radar.models import Paper
     from paper_radar.render import day_stats, render_day
-    from paper_radar.scoring import Decision
 
     evil = Decision(paper=Paper(id="rss:x", source="rss", title="<script>alert(1)</script>", abstract="a",
                                 url="javascript:alert(1)"), relevance=0.9, band="must_read", interests={"agent_eval": 0.9}, exclusions={})
