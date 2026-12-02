@@ -152,19 +152,25 @@ def _item(title: str, url: str = "", source: str = "news", points: int = 0) -> P
                  metrics={"points": points} if points else {})
 
 
-def test_fold_keeps_one_card_per_story():
+def test_fold_keeps_the_most_discussed_story_and_its_copies_on_repeat():
     items = [
-        _item("OpenAI releases Example-3 weights and eval harness", "https://openai.com/index/x/", points=10),
-        _item("OpenAI releases Example-3 weights and the eval harness", "https://theverge.com/1"),
-        _item("Example-3 weights released by OpenAI with eval harness", "https://arstechnica.com/2"),
+        _item("OpenAI releases Example-3 weights and the eval harness", "https://outlet.example/1", source="outlet"),
+        _item("OpenAI releases Example-3 weights and eval harness", "https://lab.example/weights", points=10),
+        _item("Example-3 weights released by OpenAI with eval harness", "https://tech.example/2", source="tech"),
         _item("Unrelated: a new router from a hardware vendor", "https://example.net/router"),
     ]
-    folded = fold(items)
-    assert len(folded) == 2
-    story = folded[0]
-    assert story.url == "https://openai.com/index/x/", "the most discussed copy survives"
-    assert len(story.duplicates) == 2
-    assert {d["source"] for d in story.duplicates} == {"news"}
+    expected_ids = [items[1].id, items[3].id]
+    expected_duplicates = [
+        {"title": item.title, "url": item.url, "source": item.source}
+        for item in (items[0], items[2])
+    ]
+    stories = fold(items)
+    assert [paper.id for paper in stories] == expected_ids
+    assert stories[0].duplicates == expected_duplicates
+
+    repeated = fold(list(stories))
+    assert [paper.id for paper in repeated] == expected_ids
+    assert repeated[0].duplicates == expected_duplicates
 
 
 def test_fold_merges_the_same_link_whatever_the_headline_says():
@@ -180,17 +186,6 @@ def test_fold_leaves_short_headlines_alone():
     """"GPT-5 is out" and "GPT-6 is out" share most of their few tokens."""
     items = [_item("GPT-5 is out", "https://a.example/1"), _item("GPT-6 is out", "https://b.example/2")]
     assert len(fold(items)) == 2
-
-
-def test_fold_is_idempotent_and_order_stable():
-    items = [
-        _item("A long enough headline about a specific announcement", "https://a.example/1", points=5),
-        _item("A long enough headline about a specific announcement!", "https://b.example/2"),
-        _item("Something else entirely, with different words in it", "https://c.example/3"),
-    ]
-    once = fold(items)
-    assert [p.id for p in once] == [p.id for p in fold(list(once))]
-    assert [p.title for p in once] == [items[0].title, items[2].title]
 
 
 def test_tokens_and_jaccard_ignore_function_words():
