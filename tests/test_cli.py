@@ -8,11 +8,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_normalize_paper_ids():
-    assert _normalize_id("2609.01234") == "arxiv:2609.01234"
-    assert _normalize_id("2609.01234v2") == "arxiv:2609.01234"
-    assert _normalize_id("https://arxiv.org/abs/2609.01234v1") == "arxiv:2609.01234"
-    assert _normalize_id("https://arxiv.org/pdf/2609.01234.pdf") == "arxiv:2609.01234"
-    assert _normalize_id("arxiv:2609.01234") == "arxiv:2609.01234"
+    references = (
+        "2609.01234",
+        "2609.01234v2",
+        "https://arxiv.org/abs/2609.01234v1",
+        "https://arxiv.org/pdf/2609.01234.pdf",
+        "arxiv:2609.01234",
+        "arxiv:2609.01234v2",
+    )
+    for reference in references:
+        assert _normalize_id(reference) == "arxiv:2609.01234"
+    assert _normalize_id("arxiv:hep-th/9901001v2") == "arxiv:hep-th/9901001"
     assert _normalize_id("biorxiv:10.1101/2026.09.20.123") == "biorxiv:10.1101/2026.09.20.123"
     assert _normalize_id("42777254") == "pubmed:42777254"
     assert _normalize_id("https://pubmed.ncbi.nlm.nih.gov/42777254/") == "pubmed:42777254"
@@ -23,7 +29,7 @@ def test_demo_label_calibrate(tmp_path, capsys):
     assert main(["demo", "--out", str(out), "--date", "2026-09-22"]) == 0
     assert (out / "site" / "index.html").exists()
     cfg = str(out / "radar.demo.toml")
-    assert main(["label", "2609.99001", "yes", "-c", cfg]) == 0
+    assert main(["label", "arxiv:2609.99001v2", "yes", "-c", cfg]) == 0
     assert main(["label", "2609.99007", "no", "-c", cfg]) == 0
     assert Store(out / "data").load_labels() == {"arxiv:2609.99001": True, "arxiv:2609.99007": False}
     assert main(["calibrate", "-c", cfg]) == 0
