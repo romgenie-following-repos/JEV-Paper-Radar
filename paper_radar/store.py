@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Iterable
@@ -24,6 +25,7 @@ from typing import Any, Iterable
 from .scoring import Decision
 
 SHOWN_BANDS = {"must_read", "maybe"}
+_DECISION_FILENAME = re.compile(r"(\d{4}-\d{2}-\d{2})\.(?:jsonl|rest\.jsonl\.gz)")
 
 
 class Store:
@@ -60,18 +62,28 @@ class Store:
 
     def load_decisions(self, day: str) -> list[Decision]:
         records: list[dict[str, Any]] = []
-        if self._full(day).exists():
-            with self._full(day).open(encoding="utf-8") as handle:
+        full, rest = self._full(day), self._rest(day)
+        if full.is_file():
+            with full.open(encoding="utf-8") as handle:
                 records.extend(json.loads(line) for line in handle if line.strip())
-        if self._rest(day).exists():
-            with gzip.open(self._rest(day), "rt", encoding="utf-8") as handle:
+        if rest.is_file():
+            with gzip.open(rest, "rt", encoding="utf-8") as handle:
                 records.extend(json.loads(line) for line in handle if line.strip())
         return [Decision.from_dict(r) for r in records]
 
     def days(self) -> list[str]:
         if not self.decisions_dir.exists():
             return []
-        names = {p.name.split(".")[0] for p in self.decisions_dir.iterdir() if p.name[:4].isdigit()}
+        names = set()
+        for path in self.decisions_dir.iterdir():
+            match = _DECISION_FILENAME.fullmatch(path.name)
+            if match is None or not path.is_file():
+                continue
+            try:
+                date.fromisoformat(match[1])
+            except ValueError:
+                continue
+            names.add(match[1])
         return sorted(names)
 
     def clear_day(self, day: str) -> int:
