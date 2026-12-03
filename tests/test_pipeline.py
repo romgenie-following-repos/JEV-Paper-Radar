@@ -175,7 +175,7 @@ def test_notifications_deliver_per_channel_and_isolate_failures(config):
                   url="https://example.invalid/paper", abstract="Fixture abstract")
     decision = Decision(paper=paper, relevance=0.9, band="must_read", interests={}, exclusions={},
                         summary="A" * 2_200)
-    slack_url = "https://example.invalid/slack"
+    slack_url = "https://example.invalid/slack/fixture-private-token"
     discord_url = "https://example.invalid/discord"
     telegram_url = "https://api.telegram.org/botfixture/sendMessage"
     env = {"SLACK_WEBHOOK_URL": slack_url, "DISCORD_WEBHOOK_URL": discord_url,
@@ -185,7 +185,7 @@ def test_notifications_deliver_per_channel_and_isolate_failures(config):
 
     def poster(url, payload):
         if url == failed_url:
-            raise OSError("fixture outage")
+            raise OSError(f"delivery failed for {url}")
         posts[url] = payload
 
     assert send_all(config, DAY.isoformat(), [decision], env=env, poster=poster, log=quiet) == [
@@ -205,7 +205,7 @@ def test_notifications_deliver_per_channel_and_isolate_failures(config):
         "discord", "telegram",
     ]
     assert set(posts) == {discord_url, telegram_url}
-    assert len(logs) == 1 and "slack notification failed" in logs[0]
+    assert logs == ["  ! slack notification failed (OSError)"]
     assert send_all(config, DAY.isoformat(), [decision], env={}, poster=poster, log=quiet) == []
 
 
