@@ -307,37 +307,37 @@ def test_vote_links_appear_only_when_configured(tmp_path):
     assert "issues/new" not in (plain.site_path / "index.html").read_text(encoding="utf-8")
 
 
-def test_harvest_records_labels_and_closes_issues(config):
+@pytest.mark.parametrize(
+    ("token", "close", "closed_numbers"),
+    [("fixture-token", True, [1, 2]), ("", True, []), ("fixture-token", False, [])],
+    ids=["authorized-close", "no-token", "close-disabled"],
+)
+def test_harvest_records_labels_and_honors_each_close_gate(config, token, close, closed_numbers):
     from paper_radar.feedback import harvest
 
     issues = [
         {"number": 1, "title": "radar-label: 2609.99001 yes", "created_at": "2026-09-23T01:00:00Z"},
         {"number": 2, "title": "radar-label: arxiv:2609.99007 NO", "created_at": "2026-09-23T02:00:00Z"},
-        {"number": 3, "title": "Feature request: add PubMed"},
+        {"number": 3, "title": "Feature request: add a source"},
         {"number": 4, "title": "radar-label: 2609.99002 yes", "pull_request": {}},
     ]
+    repo_url = "https://api.github.com/repos/owner/name"
     patched = []
+
+    def fetch(url, headers):
+        assert url == f"{repo_url}/issues?state=open&per_page=100"
+        assert headers.get("Authorization") == (f"Bearer {token}" if token else None)
+        return issues
+
     store = Store(config.data_path)
-    result = harvest(
-        "owner/name",
-        store,
-        token="t",
-        fetch=lambda url, headers: (headers["Authorization"] == "Bearer t" and "state=open" in url) and issues or [],
-        patch=lambda url, payload, headers: patched.append((url, payload)),
-        log=quiet,
-    )
-    assert result.recorded == 2 and result.closed == 2 and result.ignored == 1
+    result = harvest("owner/name", store, token=token, close=close, fetch=fetch,
+                     patch=lambda url, payload, headers: patched.append((url, payload)), log=quiet)
+
+    assert result.recorded == 2 and result.closed == len(closed_numbers) and result.ignored == 1
+    assert result.errors == []
     assert store.load_labels() == {"arxiv:2609.99001": True, "arxiv:2609.99007": False}
-    assert patched[0][1]["state"] == "closed" and patched[0][0].endswith("/issues/1")
-
-
-def test_harvest_without_token_keeps_issues_open(config):
-    from paper_radar.feedback import harvest
-
-    issues = [{"number": 9, "title": "radar-label: 2609.99001 yes"}]
-    result = harvest("o/n", Store(config.data_path), close=False, fetch=lambda url, h: issues,
-                     patch=lambda *a: (_ for _ in ()).throw(AssertionError("must not close")), log=quiet)
-    assert result.recorded == 1 and result.closed == 0
+    assert patched == [(f"{repo_url}/issues/{number}", {"state": "closed", "state_reason": "completed"})
+                       for number in closed_numbers]
 
 
 def test_harvest_rejects_bad_repo(config):
