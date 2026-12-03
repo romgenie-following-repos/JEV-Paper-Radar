@@ -59,7 +59,8 @@ def send_all(
             fn()
             sent.append(name)
         except Exception as error:  # notifications never fail the run
-            log(f"  ! {name} notification failed: {error}")
+            # A transport exception can contain the full webhook URL or credentials.
+            log(f"  ! {name} notification failed ({type(error).__name__})")
 
     if env.get("SLACK_WEBHOOK_URL"):
         text = "\n".join(_lines(config, day, decisions, "slack"))
