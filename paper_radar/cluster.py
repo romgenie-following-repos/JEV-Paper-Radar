@@ -78,19 +78,20 @@ def fold(
     by_url: dict[str, int] = {}
     # token -> groups containing it, so only plausible pairs are ever compared. A naive
     # all-pairs pass is O(n²) and a busy day is a few thousand items.
-    by_token: dict[str, list[int]] = {}
+    by_token: dict[str, set[int]] = {}
 
     for paper in papers:
         key = canonical_url(paper.url)
+        headline = tokens(paper.title)
         index = by_url.get(key) if key else None
         if index is None:
-            index = _match(paper, groups, by_token, threshold)
+            index = _match(headline, groups, by_token, threshold)
         if index is None:
             index = len(groups)
             groups.append([])
-            for token in tokens(paper.title):
-                by_token.setdefault(token, []).append(index)
         groups[index].append(paper)
+        for token in headline:
+            by_token.setdefault(token, set()).add(index)
         if key and key not in by_url:
             by_url[key] = index
 
@@ -108,9 +109,8 @@ def fold(
 
 
 def _match(
-    paper: Paper, groups: list[list[Paper]], by_token: dict[str, list[int]], threshold: float
+    mine: frozenset[str], groups: list[list[Paper]], by_token: dict[str, set[int]], threshold: float
 ) -> int | None:
-    mine = tokens(paper.title)
     if len(mine) < MIN_TOKENS:
         # Too short to compare safely: "GPT-5 is out" and "GPT-5 is here" are one story,
         # but so are a hundred pairs that are not. Short titles stand alone.
