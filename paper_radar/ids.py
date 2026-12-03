@@ -19,8 +19,9 @@ def normalize_paper_id(raw: str) -> str:
         return f"pubmed:{pubmed.group(1)}"
     value = re.sub(r"^https?://arxiv\.org/(abs|pdf)/", "", value).removesuffix(".pdf")
     stripped = re.sub(r"v\d+$", "", value)
-    if ARXIV_ID.match(stripped):
-        return f"arxiv:{stripped}"
+    arxiv_id = stripped.removeprefix("arxiv:")
+    if ARXIV_ID.match(arxiv_id):
+        return f"arxiv:{arxiv_id}"
     if PMID.match(stripped):
         return f"pubmed:{stripped}"
     return value
