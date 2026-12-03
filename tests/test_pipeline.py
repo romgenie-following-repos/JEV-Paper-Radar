@@ -170,28 +170,42 @@ def test_transient_failures_are_retried_next_run(config):
     assert second.judged == 1
 
 
-def test_notifications(config):
-    result = run(config, MockBackend(), today=DAY, notify=False, log=quiet)
-    posts = []
-    env = {"SLACK_WEBHOOK_URL": "https://hooks/slack", "DISCORD_WEBHOOK_URL": "https://hooks/discord",
-           "TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "42"}
-    sent = send_all(config, "2026-09-22", result.decisions, env=env, poster=lambda url, payload, **kw: posts.append((url, payload)), log=quiet)
-    assert sent == ["slack", "discord", "telegram"]
-    assert "shortlisted" in posts[0][1]["text"] and "<" in posts[0][1]["text"]
-    assert len(posts[1][1]["content"]) <= 1990
-    assert posts[2][0] == "https://api.telegram.org/bott/sendMessage" and posts[2][1]["chat_id"] == "42"
-    assert send_all(config, "d", result.decisions, env={}, log=quiet) == []
+def test_notifications_deliver_per_channel_and_isolate_failures(config):
+    paper = Paper(id="fixture:digest", source="arxiv", title="Fixture & notes",
+                  url="https://example.invalid/paper", abstract="Fixture abstract")
+    decision = Decision(paper=paper, relevance=0.9, band="must_read", interests={}, exclusions={},
+                        summary="A" * 2_200)
+    slack_url = "https://example.invalid/slack"
+    discord_url = "https://example.invalid/discord"
+    telegram_url = "https://api.telegram.org/botfixture/sendMessage"
+    env = {"SLACK_WEBHOOK_URL": slack_url, "DISCORD_WEBHOOK_URL": discord_url,
+           "TELEGRAM_BOT_TOKEN": "fixture", "TELEGRAM_CHAT_ID": "42"}
+    posts = {}
+    failed_url = None
 
+    def poster(url, payload):
+        if url == failed_url:
+            raise OSError("fixture outage")
+        posts[url] = payload
 
-def test_notification_failure_is_not_fatal(config):
-    result = run(config, MockBackend(), today=DAY, notify=False, log=quiet)
+    assert send_all(config, DAY.isoformat(), [decision], env=env, poster=poster, log=quiet) == [
+        "slack", "discord", "telegram",
+    ]
+    assert f"<{paper.url}|Fixture & notes>" in posts[slack_url]["text"]
+    assert "1 shortlisted" in posts[slack_url]["text"]
+    assert len(posts[discord_url]["content"]) == 1990
+    assert posts[telegram_url]["chat_id"] == "42"
+    assert "Fixture &amp; notes" in posts[telegram_url]["text"]
+
     logs = []
-
-    def broken(*a, **k):
-        raise OSError("down")
-
-    assert send_all(config, "d", result.decisions, env={"SLACK_WEBHOOK_URL": "x"}, poster=broken, log=logs.append) == []
-    assert "slack notification failed" in logs[0]
+    posts.clear()
+    failed_url = slack_url
+    assert send_all(config, DAY.isoformat(), [decision], env=env, poster=poster, log=logs.append) == [
+        "discord", "telegram",
+    ]
+    assert set(posts) == {discord_url, telegram_url}
+    assert len(logs) == 1 and "slack notification failed" in logs[0]
+    assert send_all(config, DAY.isoformat(), [decision], env={}, poster=poster, log=quiet) == []
 
 
 def test_summaries_cascade(tmp_path):
