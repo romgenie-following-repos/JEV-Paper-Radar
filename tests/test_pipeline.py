@@ -72,6 +72,28 @@ def test_store_persists_full_and_compact_decisions_from_an_iterator(tmp_path):
     assert store.seen_ids(DAY, 1) == set(persisted)
 
 
+def test_rebuild_rss_keeps_valid_text_when_metadata_contains_control_characters(config):
+    paper = Paper(
+        id="fixture:rss",
+        source="arxiv",
+        title="Résumé &\fnotes",
+        abstract="Measurements\vper second\nEach result is < 3.",
+        url="https://example.invalid/paper?section=1&format=full",
+    )
+    decision = Decision(paper=paper, relevance=0.9, band="must_read", interests={}, exclusions={})
+    store = Store(config.data_path)
+    store.write_decisions(DAY.isoformat(), [decision])
+
+    rebuild_site(config, store)
+
+    feed = ET.parse(config.site_path / "feed.xml")
+    (item,) = list(feed.iter("item"))
+    assert item.findtext("title") == "★ Résumé & notes"
+    assert item.findtext("link") == paper.url
+    assert "Measurements per second\nEach result is &lt; 3." in item.findtext("description")
+    assert store.load_decisions(DAY.isoformat())[0].paper.abstract == paper.abstract
+
+
 def test_dry_run_calls_nothing(config):
     class Exploding(MockBackend):
         def decide(self, state, questions):

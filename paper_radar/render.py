@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 from datetime import datetime, timezone
 from email.utils import format_datetime
 from typing import Any
@@ -15,6 +16,9 @@ from .questions import PAPER_TYPES
 from .scoring import Decision, rank
 
 TYPE_LABELS = {k: k.replace("_", " ") for k in PAPER_TYPES}
+_INVALID_XML_CHARACTERS = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
+)
 
 CSS = """
 :root{--bg:#f6f6f3;--surface:#fff;--text:#1a1b1e;--muted:#5d6168;--border:#e2e2dc;--accent:#2563eb;
@@ -341,13 +345,14 @@ def render_feed(config: Config, items: list[tuple[str, Decision]]) -> str:
             + f"<description>{xml_escape(desc)}</description></item>"
         )
     self_link = f'<atom:link href="{xml_escape(site)}/feed.xml" rel="self" type="application/rss+xml"/>' if site else ""
-    return (
+    feed = (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel>'
         f"<title>{xml_escape(config.title)}</title><link>{xml_escape(site or REPO_URL)}</link>"
         "<description>Papers selected by Paper Radar</description>"
         f"<lastBuildDate>{now}</lastBuildDate>{self_link}{''.join(entries)}</channel></rss>"
     )
+    return _INVALID_XML_CHARACTERS.sub(" ", feed)
 
 
 DIRECTORY_CSS = """
