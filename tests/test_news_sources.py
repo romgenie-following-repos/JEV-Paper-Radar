@@ -154,7 +154,7 @@ def _item(title: str, url: str = "", source: str = "news", points: int = 0) -> P
 
 def test_fold_keeps_the_most_discussed_story_and_its_copies_on_repeat():
     items = [
-        _item("OpenAI releases Example-3 weights and the eval harness", "https://outlet.example/1", source="outlet"),
+        _item("Spring research update arrives", "https://www.lab.example/weights?utm_source=outlet", source="outlet"),
         _item("OpenAI releases Example-3 weights and eval harness", "https://lab.example/weights", points=10),
         _item("Example-3 weights released by OpenAI with eval harness", "https://tech.example/2", source="tech"),
         _item("Unrelated: a new router from a hardware vendor", "https://example.net/router"),
@@ -171,15 +171,6 @@ def test_fold_keeps_the_most_discussed_story_and_its_copies_on_repeat():
     repeated = fold(list(stories))
     assert [paper.id for paper in repeated] == expected_ids
     assert repeated[0].duplicates == expected_duplicates
-
-
-def test_fold_merges_the_same_link_whatever_the_headline_says():
-    """Two sites can retitle one announcement; the URL still says it is one story."""
-    items = [
-        _item("Totally different words here friend", "https://openai.com/index/x/?utm_source=a"),
-        _item("Nothing alike about this headline", "https://www.openai.com/index/x"),
-    ]
-    assert len(fold(items)) == 1
 
 
 def test_fold_leaves_short_headlines_alone():
