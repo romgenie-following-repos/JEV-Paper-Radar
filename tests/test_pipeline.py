@@ -195,6 +195,7 @@ def test_notifications_deliver_per_channel_and_isolate_failures(config):
     assert "1 shortlisted" in posts[slack_url]["text"]
     assert len(posts[discord_url]["content"]) == 1990
     assert posts[telegram_url]["chat_id"] == "42"
+    assert posts[telegram_url]["parse_mode"] == "HTML"
     assert "Fixture &amp; notes" in posts[telegram_url]["text"]
 
     logs = []
@@ -206,6 +207,24 @@ def test_notifications_deliver_per_channel_and_isolate_failures(config):
     assert set(posts) == {discord_url, telegram_url}
     assert len(logs) == 1 and "slack notification failed" in logs[0]
     assert send_all(config, DAY.isoformat(), [decision], env={}, poster=poster, log=quiet) == []
+
+
+def test_long_telegram_digest_falls_back_to_plain_text(config):
+    paper = Paper(id="fixture:long-digest", source="arxiv", title="Fixture <notes> & " + "A" * 4_100,
+                  url="https://example.invalid/paper", abstract="Fixture abstract")
+    decision = Decision(paper=paper, relevance=0.9, band="must_read", interests={}, exclusions={})
+    posts = []
+
+    sent = send_all(config, DAY.isoformat(), [decision],
+                    env={"TELEGRAM_BOT_TOKEN": "fixture", "TELEGRAM_CHAT_ID": "42"},
+                    poster=lambda _, payload: posts.append(payload), log=quiet)
+
+    assert sent == ["telegram"]
+    (payload,) = posts
+    assert len(payload["text"]) == 4_000
+    assert "Fixture <notes> & " in payload["text"]
+    assert "parse_mode" not in payload
+    assert payload["disable_web_page_preview"] is True
 
 
 def test_summaries_cascade(tmp_path):
