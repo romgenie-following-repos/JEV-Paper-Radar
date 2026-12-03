@@ -70,18 +70,13 @@ class RateLimiter:
 def _retry_after(headers: Any) -> float | None:
     if headers is None:
         return None
-    ms = headers.get("retry-after-ms")
-    if ms:
+    for header, units_per_second in (("retry-after-ms", 1000), ("retry-after", 1)):
         try:
-            return min(float(ms) / 1000.0, 60.0)
-        except ValueError:
-            pass
-    seconds = headers.get("retry-after")
-    if seconds:
-        try:
-            return min(float(seconds), 60.0)
-        except ValueError:
-            return None
+            delay = float(headers.get(header)) / units_per_second
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(delay) and delay >= 0:
+            return min(delay, 60.0)
     return None
 
 
@@ -158,7 +153,9 @@ class HTTPBackend:
                     raise JevError(message, fatal=True, status=error.code) from None
                 if error.code not in RETRYABLE_STATUSES or attempt >= self.max_retries:
                     raise JevError(message, status=error.code) from None
-                delay = _retry_after(error.headers) or _backoff(attempt)
+                delay = _retry_after(error.headers)
+                if delay is None:
+                    delay = _backoff(attempt)
             except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError) as error:
                 if attempt >= self.max_retries:
                     raise JevError(f"{self.name} request failed: {error}") from None

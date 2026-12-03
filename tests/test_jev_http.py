@@ -3,9 +3,11 @@
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
+from paper_radar import jev
 from paper_radar.config import JevSettings
 from paper_radar.jev import HTTPBackend, JevError, MockBackend, RateLimiter, make_backend, parse_response
 
@@ -88,10 +90,22 @@ def test_request_shape_and_parse(server_factory):
     assert result.input_tokens == 612 and result.model == "jev-1.13.0" and result.cost is None
 
 
-def test_retries_429_then_succeeds(server_factory):
-    server = server_factory([(429, {"retry-after-ms": "10"}, {"error": "slow down"}), (529, {"retry-after": "0.01"}, {}), (200, {}, GOOD)])
-    result = _backend(server.url).decide("state", QUESTIONS)
-    assert len(server.requests) == 3 and result.answers["i_a"]["noul"] == 0.93
+def test_retries_with_server_delays_then_succeeds(server_factory, monkeypatch):
+    server = server_factory([
+        (429, {"retry-after-ms": "10"}, {"error": "slow down"}),
+        (529, {"retry-after": "0"}, {}),
+        (503, {"retry-after-ms": "-10", "retry-after": "0.25"}, {}),
+        (200, {}, GOOD),
+    ])
+    backend = _backend(server.url)
+    slept = []
+    monkeypatch.setattr(backend.limiter, "acquire", lambda: None)
+    monkeypatch.setattr(jev, "time", SimpleNamespace(sleep=slept.append))
+
+    result = backend.decide("state", QUESTIONS)
+
+    assert slept == [0.01, 0, 0.25]
+    assert len(server.requests) == 4 and result.answers["i_a"]["noul"] == 0.93
 
 
 def test_gives_up_after_retries(server_factory):
@@ -146,11 +160,21 @@ def test_mock_answers_every_question():
     assert 0 <= result.answers["i_a"]["noul"] <= 1
 
 
-def test_rate_limiter_spacing():
-    import time
+def test_rate_limiter_spaces_requests_without_delaying_after_idle(monkeypatch):
+    now = 0.0
+    waits = []
 
-    limiter = RateLimiter(per_minute=1200)  # 50 ms apart
-    start = time.monotonic()
-    for _ in range(4):
+    def sleep(delay):
+        nonlocal now
+        waits.append(delay)
+        now += delay
+
+    monkeypatch.setattr(jev, "time", SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+    limiter = RateLimiter(per_minute=120)
+    for _ in range(3):
         limiter.acquire()
-    assert time.monotonic() - start >= 0.14
+    now += 2
+    limiter.acquire()
+    limiter.acquire()
+
+    assert waits == [0.5, 0.5, 0.5]
