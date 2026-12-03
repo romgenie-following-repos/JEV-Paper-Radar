@@ -68,9 +68,13 @@ def send_all(
         text = "\n".join(_lines(config, day, decisions, "plain"))[:1990]
         attempt("discord", lambda: poster(env["DISCORD_WEBHOOK_URL"], {"content": text}))
     if env.get("TELEGRAM_BOT_TOKEN") and env.get("TELEGRAM_CHAT_ID"):
-        text = "\n".join(_lines(config, day, decisions, "html"))[:4000]
+        text = "\n".join(_lines(config, day, decisions, "html"))
         url = f"https://api.telegram.org/bot{env['TELEGRAM_BOT_TOKEN']}/sendMessage"
-        payload = {"chat_id": env["TELEGRAM_CHAT_ID"], "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+        payload = {"chat_id": env["TELEGRAM_CHAT_ID"], "text": text, "disable_web_page_preview": True}
+        if len(text) > 4000:
+            payload["text"] = "\n".join(_lines(config, day, decisions, "plain"))[:4000]
+        else:
+            payload["parse_mode"] = "HTML"
         attempt("telegram", lambda: poster(url, payload))
     if env.get("SMTP_HOST") and env.get("EMAIL_TO"):
         attempt("email", lambda: _email(config, day, decisions, env))
