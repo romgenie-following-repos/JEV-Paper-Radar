@@ -94,7 +94,8 @@ def test_rebuild_rss_keeps_valid_text_when_metadata_contains_control_characters(
     assert store.load_decisions(DAY.isoformat())[0].paper.abstract == paper.abstract
 
 
-def test_rebuild_uses_only_dated_decision_files(config):
+def test_rebuild_includes_logged_days_and_ignores_stray_files(config):
+    config = replace(config, output=replace(config.output, feed_days=1))
     store = Store(config.data_path)
     paper = Paper(id="fixture:archive", source="arxiv", title="Latest stored paper",
                   abstract="Fixture abstract", url="https://example.invalid/archive")
@@ -108,13 +109,22 @@ def test_rebuild_uses_only_dated_decision_files(config):
     (store.decisions_dir / "2032-01-01.jsonl").mkdir()
     (store.decisions_dir / f"{DAY.isoformat()}.rest.jsonl.gz").mkdir()
 
+    quiet_day = "2026-09-23"
+    store.append_run({"day": quiet_day, "source_failures": [{"source": "arXiv fixture", "error": "Missing feed"}]})
+    store.append_run({"day": "2031-02-29"})
+    store.append_run({"day": "20320101"})
+
     days = rebuild_site(config, store)
 
-    assert days == ["2026-09-21", DAY.isoformat()]
-    assert "Latest stored paper" in (config.site_path / "index.html").read_text(encoding="utf-8")
+    assert days == ["2026-09-21", DAY.isoformat(), quiet_day]
+    index = (config.site_path / "index.html").read_text(encoding="utf-8")
+    assert "arXiv fixture did not answer" in index
+    assert index == (config.site_path / f"{quiet_day}.html").read_text(encoding="utf-8")
     archive = (config.site_path / "archive.html").read_text(encoding="utf-8")
-    assert "2026-09-21.html" in archive
+    assert "2026-09-21.html" in archive and f"{quiet_day}.html" in archive
     assert "2030-01-01" not in archive and "2031-02-29" not in archive
+    feed = ET.parse(config.site_path / "feed.xml")
+    assert [item.findtext("guid") for item in feed.iter("item")] == [paper.id]
 
 
 def test_dry_run_calls_nothing(config):
@@ -230,7 +240,9 @@ def test_quiet_day_still_builds_site(tmp_path):
     empty.write_text('<rss version="2.0"><channel></channel></rss>', encoding="utf-8")
     config = make_config(tmp_path, sources=[{"type": "arxiv", "file": str(empty)}])
     result = run(config, MockBackend(), today=DAY, notify=False, log=quiet)
-    assert result.judged == 0 and (config.site_path / "index.html").exists()
+    assert result.judged == 0
+    index = (config.site_path / "index.html").read_text(encoding="utf-8")
+    assert f"<h1>{DAY.isoformat()}</h1>" in index
     # data/ and a run record must exist so the workflow's `git add data` step works
     runs = Store(config.data_path).load_runs()
     assert runs[-1]["judged"] == 0 and runs[-1]["fetched"] == 0
@@ -378,7 +390,7 @@ def test_base_dir_override_puts_output_where_it_is_published(tmp_path):
     assert "worth opening" in out.read_text(encoding="utf-8")
 
 
-def test_directory_reports_papers_read_not_what_the_last_run_judged(tmp_path):
+def test_directory_reports_each_latest_day_with_its_recorded_totals(tmp_path, capsys):
     from paper_radar.cli import main
 
     cfg = tmp_path / "r.toml"
@@ -396,6 +408,15 @@ def test_directory_reports_papers_read_not_what_the_last_run_judged(tmp_path):
     out = tmp_path / "index.html"
     assert main(["directory", "--out", str(out), str(cfg)]) == 0
     assert "<b>44</b> read" in out.read_text(encoding="utf-8")
+
+    # A following date with a completely unavailable source still has a run record.
+    cfg.write_text(cfg.read_text(encoding="utf-8").replace(DEMO.as_posix(), "missing.xml"), encoding="utf-8")
+    assert main(["run", "-c", str(cfg), "--date", "2026-09-23", "--no-notify"]) == 0
+    assert main(["directory", "--out", str(out), str(cfg)]) == 0
+    directory = out.read_text(encoding="utf-8")
+    assert "<b>0</b> read" in directory and "2026-09-23" in directory
+    assert "arxiv did not answer" in directory
+    assert "1 with a run recorded" in capsys.readouterr().out
 
 
 def test_a_source_that_is_down_is_named_on_the_page(tmp_path):

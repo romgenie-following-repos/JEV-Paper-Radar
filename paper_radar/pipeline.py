@@ -20,7 +20,7 @@ from .render import day_stats, render_archive, render_day, render_feed
 from .scoring import Decision, decide
 from .screening import MANUAL, ScreenDecision, format_prisma, prisma_counts, screen
 from .sources import Getter, collect
-from .store import Store
+from .store import Store, archive_days
 from .summarize import summarize_top
 
 Log = Callable[[str], None]
@@ -125,7 +125,9 @@ def rebuild_site(config: Config, store: Store, *, mock: bool = False) -> list[st
     site.mkdir(parents=True, exist_ok=True)
     (site / ".nojekyll").write_text("", encoding="utf-8")
     runs = store.load_runs()
-    days = store.days()
+    decision_days = store.days()
+    days = archive_days(decision_days, runs)
+    feed_days = set(decision_days[-config.output.feed_days :])
     rows: list[tuple[str, dict[str, Any]]] = []
     feed_items: list[tuple[str, Decision]] = []
     for day in days:
@@ -134,9 +136,9 @@ def rebuild_site(config: Config, store: Store, *, mock: bool = False) -> list[st
         rows.append((day, stats))
         day_mock = mock or stats.get("backend") == "mock"
         (site / f"{day}.html").write_text(render_day(config, day, decisions, stats, mock=day_mock), encoding="utf-8")
-    for day in days[-config.output.feed_days :]:
-        shown = [d for d in store.load_decisions(day) if d.band in ("must_read", "maybe")]
-        feed_items.extend((day, d) for d in sorted(shown, key=lambda d: d.relevance, reverse=True))
+        if day in feed_days:
+            shown = [d for d in decisions if d.band in ("must_read", "maybe")]
+            feed_items.extend((day, d) for d in sorted(shown, key=lambda d: d.relevance, reverse=True))
     feed_items.sort(key=lambda item: item[0], reverse=True)
     if days:
         latest = days[-1]

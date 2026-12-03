@@ -21,7 +21,7 @@ from .jev import JevError, MockBackend, make_backend
 from .pipeline import estimate_tokens_per_paper, rebuild_site, run, run_screening
 from .questions import build_questions, build_screening_questions
 from .screening import format_performance, screening_performance
-from .store import Store
+from .store import Store, archive_days
 
 
 def _today(value: str | None) -> date:
@@ -202,7 +202,8 @@ def cmd_directory(args: argparse.Namespace) -> int:
     for path in args.configs:
         config = _load(path, args.base_dir)
         store = Store(config.data_path)
-        days = store.days()
+        runs = store.load_runs()
+        days = archive_days(store.days(), runs)
         entry = {
             "title": config.title,
             "tagline": config.output.tagline or "Every new paper, judged against plain-English interests.",
@@ -214,7 +215,7 @@ def cmd_directory(args: argparse.Namespace) -> int:
             day = days[-1]
             decisions = store.load_decisions(day)
             picks = sorted((d for d in decisions if d.band == "must_read"), key=lambda d: -d.relevance)
-            runs = [r for r in store.load_runs() if r.get("day") == day]
+            day_runs = [r for r in runs if r.get("day") == day]
             entry.update(
                 day=day,
                 # How many papers were read that day, not what the most recent run
@@ -223,14 +224,14 @@ def cmd_directory(args: argparse.Namespace) -> int:
                 judged=len(decisions),
                 shortlisted=sum(1 for d in decisions if d.band in ("must_read", "maybe")),
                 must_read=len(picks),
-                cost=sum(float(r.get("cost_usd") or 0) for r in runs),
+                cost=sum(float(r.get("cost_usd") or 0) for r in day_runs),
                 top=[d.paper.title for d in picks[:3]],
                 # The latest run only, as on the day page: a source that failed this
                 # morning and answered this afternoon is not down.
                 source_failures=sorted(
                     {
                         str(f.get("source") or "?")
-                        for f in ([r for r in runs if "source_failures" in r] or [{}])[-1].get("source_failures") or []
+                        for f in ([r for r in day_runs if "source_failures" in r] or [{}])[-1].get("source_failures") or []
                     }
                 ),
             )
@@ -239,7 +240,7 @@ def cmd_directory(args: argparse.Namespace) -> int:
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(render_directory(radars), encoding="utf-8")
-    live = sum(1 for r in radars if r["judged"])
+    live = sum(1 for r in radars if r["judged"] is not None)
     print(f"wrote {out} — {len(radars)} radars ({live} with a run recorded)")
     return 0
 

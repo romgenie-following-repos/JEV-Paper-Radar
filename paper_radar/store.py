@@ -28,6 +28,22 @@ SHOWN_BANDS = {"must_read", "maybe"}
 _DECISION_FILENAME = re.compile(r"(\d{4}-\d{2}-\d{2})\.(?:jsonl|rest\.jsonl\.gz)")
 
 
+def archive_days(decision_days: Iterable[str], runs: Iterable[dict[str, Any]]) -> list[str]:
+    """Combine decision dates with recorded runs that produced no decisions."""
+    days = set(decision_days)
+    for run in runs:
+        day = run.get("day")
+        if not isinstance(day, str):
+            continue
+        try:
+            parsed = date.fromisoformat(day)
+        except ValueError:
+            continue
+        if day == parsed.isoformat():
+            days.add(day)
+    return sorted(days)
+
+
 class Store:
     def __init__(self, data_dir: Path):
         self.root = data_dir
