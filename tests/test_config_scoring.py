@@ -1,9 +1,11 @@
+from dataclasses import replace
+
 import pytest
 
 from paper_radar.config import ConfigError, lint, load_config, parse_config
 from paper_radar.models import JevResult, Paper
 from paper_radar.questions import build_questions
-from paper_radar.scoring import combine, decide
+from paper_radar.scoring import Decision, combine, decide
 
 from .conftest import make_config
 
@@ -85,7 +87,7 @@ def test_noul_criteria_passthrough(tmp_path):
     assert q["criteria"] == {"true": "Agents are central", "false": "Agents are mentioned in passing"}
 
 
-def _result(config, interest_ps, exclusion_ps, **extra):
+def _result(interest_ps, exclusion_ps, **extra):
     answers = {f"i_{k}": {"type": "noul", "noul": v} for k, v in interest_ps.items()}
     answers.update({f"x_{k}": {"type": "noul", "noul": v} for k, v in exclusion_ps.items()})
     answers["s_paper_type"] = {"type": "choice", "choice": "benchmark", "probabilities": {}, "confidence": 0.8}
@@ -100,14 +102,14 @@ PAPER = Paper(id="arxiv:1", source="arxiv", title="T", abstract="A", url="u")
 @pytest.mark.parametrize(
     "ps, ex, band",
     [
-        ({"agent_eval": 0.91, "calibration": 0.1}, 0.05, "must_read"),
-        ({"agent_eval": 0.6, "calibration": 0.2}, 0.05, "maybe"),
+        ({"agent_eval": 0.8, "calibration": 0.1}, 0.05, "must_read"),
+        ({"agent_eval": 0.5, "calibration": 0.2}, 0.05, "maybe"),
         ({"agent_eval": 0.2, "calibration": 0.3}, 0.05, "skip"),
-        ({"agent_eval": 0.99, "calibration": 0.9}, 0.75, "excluded"),
+        ({"agent_eval": 0.99, "calibration": 0.9}, 0.7, "excluded"),
     ],
 )
 def test_bands(config, ps, ex, band):
-    decision = decide(PAPER, _result(config, ps, {"medical_imaging": ex}), config)
+    decision = decide(PAPER, _result(ps, {"medical_imaging": ex}), config)
     assert decision.band == band
     assert decision.paper_type == "benchmark" and decision.code == 0.9
     assert decision.cost == pytest.approx(1000 * 0.042 / 1e6)
@@ -119,24 +121,19 @@ def test_weights_and_noisy_or(tmp_path):
         interests=[{"id": "a", "text": "x", "weight": 0.5}, {"id": "b", "text": "y"}],
         exclude=[],
     )
-    d = decide(PAPER, _result(config, {"a": 0.9, "b": 0.6}, {}), config)
-    assert d.relevance == pytest.approx(0.6)
-    assert combine([0.5, 0.5], "noisy_or") == pytest.approx(0.75)
+    result = _result({"a": 0.9, "b": 0.6}, {})
+    assert decide(PAPER, result, config).relevance == pytest.approx(0.6)
+    assert decide(PAPER, result, replace(config, combine="noisy_or")).relevance == pytest.approx(0.78)
     assert combine([], "max") == 0.0
 
 
-def test_reported_cost_wins(config):
-    result = _result(config, {"agent_eval": 0.9, "calibration": 0.1}, {"medical_imaging": 0.0})
-    result.cost = 0.00002
-    assert decide(PAPER, result, config).cost == 0.00002
-
-
-def test_decision_roundtrip(config):
-    d = decide(PAPER, _result(config, {"agent_eval": 0.9, "calibration": 0.1}, {"medical_imaging": 0.0}), config)
-    from paper_radar.scoring import Decision
-
+def test_decision_roundtrip_preserves_reported_zero_cost(config):
+    result = _result({"agent_eval": 0.9, "calibration": 0.1}, {"medical_imaging": 0.0})
+    result.cost = 0.0
+    d = decide(PAPER, result, config)
     again = Decision.from_dict(d.to_dict())
     assert again.relevance == pytest.approx(d.relevance) and again.band == d.band and again.paper.id == "arxiv:1"
+    assert again.cost == 0.0
     compact = Decision.from_dict(d.to_dict(full=False))
     assert compact.paper.abstract == ""
 
