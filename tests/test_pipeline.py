@@ -94,6 +94,29 @@ def test_rebuild_rss_keeps_valid_text_when_metadata_contains_control_characters(
     assert store.load_decisions(DAY.isoformat())[0].paper.abstract == paper.abstract
 
 
+def test_rebuild_uses_only_dated_decision_files(config):
+    store = Store(config.data_path)
+    paper = Paper(id="fixture:archive", source="arxiv", title="Latest stored paper",
+                  abstract="Fixture abstract", url="https://example.invalid/archive")
+    show = Decision(paper=paper, relevance=0.9, band="must_read", interests={}, exclusions={})
+    rest = Decision(paper=replace(paper, id="fixture:rest"), relevance=0.1,
+                    band="excluded", interests={}, exclusions={})
+    store.write_decisions("2026-09-21", [rest])
+    store.write_decisions(DAY.isoformat(), [show])
+    (store.decisions_dir / "2030-01-01.jsonl.bak").touch()
+    (store.decisions_dir / "2031-02-29.jsonl").touch()
+    (store.decisions_dir / "2032-01-01.jsonl").mkdir()
+    (store.decisions_dir / f"{DAY.isoformat()}.rest.jsonl.gz").mkdir()
+
+    days = rebuild_site(config, store)
+
+    assert days == ["2026-09-21", DAY.isoformat()]
+    assert "Latest stored paper" in (config.site_path / "index.html").read_text(encoding="utf-8")
+    archive = (config.site_path / "archive.html").read_text(encoding="utf-8")
+    assert "2026-09-21.html" in archive
+    assert "2030-01-01" not in archive and "2031-02-29" not in archive
+
+
 def test_dry_run_calls_nothing(config):
     class Exploding(MockBackend):
         def decide(self, state, questions):
